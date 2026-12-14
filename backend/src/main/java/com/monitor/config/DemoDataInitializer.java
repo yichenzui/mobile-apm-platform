@@ -19,9 +19,9 @@ import java.util.concurrent.TimeUnit;
  * 演示数据初始化器：基于当前日期生成完整的模拟数据
  * 覆盖 performance_summary、performance_data、alert_instance、issue 和 Redis 在线用户
  *
- * <p><b>触发时机</b>：① 应用启动时；② 看板查询发现 test-app 最近 7 天没有数据时自动补生成。
+ * <p><b>触发时机</b>：① 应用启动时；② 看板查询发现 test-app 今天没有数据时自动补生成。
  * 两种情况都会先检查数据是否已存在（{@link #ensureFreshDemoData(String)}），
- * 已有数据则跳过，不会覆盖手工上报或演示过程中产生的记录。
+ * 今天已有数据则跳过，不会覆盖手工上报或演示过程中产生的记录。
  *
  * <p><b>安全说明</b>：重新生成时会删除 app_key='test-app' 的旧数据，
  * 仅适用于开发 / 演示环境。由 {@code demo.data.enabled} 开关控制：开发环境默认开启，
@@ -143,11 +143,11 @@ public class DemoDataInitializer implements CommandLineRunner {
     }
 
     /**
-     * 保证 test-app 最近 7 天的演示数据存在（幂等）。
+     * 保证 test-app 当天及最近 7 天的演示数据可用（幂等）。
      *
-     * <p>已有数据时直接跳过，避免每次重启把手工上报或演示过程中产生的数据清空；
-     * 只有最近 7 天完全查不到汇总数据时才重新生成。内部带 60 秒节流，
-     * 可以安全地在每次看板查询时调用。</p>
+     * <p>今天已有数据时直接跳过，避免同一天内多次重启把手工上报或演示过程中产生的数据清空；
+     * 只有"今天查不到汇总数据"（跨天、或数据被清空）时才重新生成最近 7 天数据。
+     * 内部带 60 秒节流，可以安全地在每次看板查询时调用。</p>
      *
      * @param trigger 触发来源，仅用于日志
      * @return true 表示本次真正重新生成了数据
@@ -159,26 +159,26 @@ public class DemoDataInitializer implements CommandLineRunner {
         }
         lastBackfillAttempt = now;
 
-        if (hasRecentData()) {
-            log.info("test-app 最近 7 天已有演示数据，跳过生成（{}）", trigger);
+        if (hasTodayData()) {
+            log.info("test-app 今天已有演示数据，跳过生成（{}）", trigger);
             return false;
         }
 
-        log.info("test-app 最近 7 天无演示数据，开始生成（{}）", trigger);
+        log.info("test-app 今天无演示数据，开始生成最近 7 天数据（{}）", trigger);
         generateAllDemoData();
         return true;
     }
 
     /**
-     * 最近 7 天是否存在按天汇总的全国总览数据（hour / province / app_version 均为 NULL 的行）
+     * 今天是否存在按天汇总的全国总览数据（hour / province / app_version 均为 NULL 的行）。
+     * 用"今天"而不是"最近 7 天"判断：跨天后窗口整体右移，只判断窗口非空会留下几天空档。
      */
-    private boolean hasRecentData() {
+    private boolean hasTodayData() {
         try {
-            LocalDate from = LocalDate.now().minusDays(6);
             Integer count = jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM performance_summary WHERE app_key = ? "
                             + "AND hour IS NULL AND province IS NULL AND app_version IS NULL AND `date` >= ?",
-                    Integer.class, DEMO_APP_KEY, java.sql.Date.valueOf(from));
+                    Integer.class, DEMO_APP_KEY, java.sql.Date.valueOf(LocalDate.now()));
             return count != null && count > 0;
         } catch (Exception e) {
             // 查询失败（如表结构较旧）时按"无数据"处理，交给 generateAllDemoData 的内部兜底逻辑

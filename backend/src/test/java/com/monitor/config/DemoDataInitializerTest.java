@@ -72,8 +72,8 @@ class DemoDataInitializerTest {
     }
 
     @Test
-    @DisplayName("最近 7 天已有数据：跳过重建，不执行任何 DELETE")
-    void skipsWhenRecentDataExists() {
+    @DisplayName("今天已有数据：跳过重建，不执行任何 DELETE")
+    void skipsWhenTodayDataExists() {
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(7, null);
         DemoDataInitializer initializer = new DemoDataInitializer(jdbc);
 
@@ -84,8 +84,8 @@ class DemoDataInitializerTest {
     }
 
     @Test
-    @DisplayName("最近 7 天无数据：进入重建流程（先清理旧数据）")
-    void regeneratesWhenDataExpired() {
+    @DisplayName("今天无数据（跨天/被清空）：进入重建流程（先清理旧数据）")
+    void regeneratesWhenTodayDataMissing() {
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate(0, null);
         DemoDataInitializer initializer = new DemoDataInitializer(jdbc);
 
