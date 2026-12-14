@@ -541,6 +541,7 @@ curl -X POST http://localhost:8080/api/v1/performance/report \
   - **ADMIN 额外可见**：问题中心、地区分析、版本对比、数据模拟器、应用管理；且问题处理/解决、告警确认/解决、应用增删改等写操作接口均需 ADMIN。
 - **演示数据自动初始化**：`DemoDataInitializer` 实现 `CommandLineRunner`，调用 `ensureFreshDemoData()` 判断 test-app **今天**是否已有汇总数据——**有则跳过、无则重新生成最近 7 天**（每日汇总 + 省份分布 + 告警 + 问题），因此同一天内重启不会覆盖手工上报的数据。
 - **演示数据过期自愈**：看板汇总接口在查询前会调用同一个方法（`DashboardServiceImpl#ensureDemoDataIfExpired`），若 test-app 今天没有数据会自动补生成并清掉 Redis 中可能存在的空结果缓存。方法内部有 60 秒节流，可在每次查询时安全调用；演示环境长期不重启也不会出现"整页暂无数据"。
+- **在线用户数续期**：`online_users:test-app` 只有 5 分钟 TTL，数据生成被跳过时会在每次查询中按需续期，避免看板"实时在线用户"掉到 0。
 - **数据库脚本**：项目**未引入 Flyway**，尽管文件名是 `V1__`/`V1.0.2__` 风格，实际由 Spring 原生 `spring.sql.init` 执行，且**只自动执行前两个**；`V1.0.3__Add_Role_Field_To_User_Table.sql` 与 `fix_db.sql` 需手动执行（或用 `fix_db.bat`）。
 - **管理员密码**：`AdminPasswordInitializer` **仅在首次初始化时**（admin 不存在，或仍是建库脚本写入的初始 hash）设置默认密码 `123456789`；**已改过密码则不再覆盖**。忘记密码时执行 `reset_pwd.bat`。
 - **容错设计**：告警/问题查询在表未初始化时返回空数组而非 500 错误。

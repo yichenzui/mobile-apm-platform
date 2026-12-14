@@ -122,6 +122,9 @@ public class DemoDataInitializer implements CommandLineRunner {
     /** 演示数据所属应用标识（与前端默认选中的应用一致） */
     public static final String DEMO_APP_KEY = "test-app";
 
+    /** 演示应用实时在线用户数缓存键（5 分钟过期，需要定期续期） */
+    private static final String ONLINE_USERS_KEY = "online_users:" + DEMO_APP_KEY;
+
     /** 自动补数据的节流间隔：60 秒内最多检查/生成一次 */
     private static final long BACKFILL_INTERVAL_MS = 60_000L;
 
@@ -153,6 +156,9 @@ public class DemoDataInitializer implements CommandLineRunner {
      * @return true 表示本次真正重新生成了数据
      */
     public synchronized boolean ensureFreshDemoData(String trigger) {
+        // 在线用户数只有 5 分钟 TTL，数据生成被跳过时它会过期成 0（KPI 卡片显示 0），这里顺手续期
+        ensureOnlineUsersPresent();
+
         long now = System.currentTimeMillis();
         if (now - lastBackfillAttempt < BACKFILL_INTERVAL_MS) {
             return false;
@@ -700,10 +706,27 @@ public class DemoDataInitializer implements CommandLineRunner {
         }
         try {
             int onlineUsers = 850 + random.nextInt(300); // 850-1150
-            redisTemplate.opsForValue().set("online_users:test-app", onlineUsers, 5, TimeUnit.MINUTES);
-            log.info("✓ Redis online_users:test-app = {} (5分钟过期)", onlineUsers);
+            redisTemplate.opsForValue().set(ONLINE_USERS_KEY, onlineUsers, 5, TimeUnit.MINUTES);
+            log.info("✓ Redis {} = {} (5分钟过期)", ONLINE_USERS_KEY, onlineUsers);
         } catch (Exception e) {
             log.warn("写入 Redis 在线用户数失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 在线用户数缓存过期时续期（只有 5 分钟 TTL）。
+     * 数据生成被跳过时（今天已有数据）也必须保证该 key 存在，否则看板"实时在线用户"会显示 0。
+     */
+    private void ensureOnlineUsersPresent() {
+        if (redisTemplate == null) {
+            return;
+        }
+        try {
+            if (redisTemplate.opsForValue().get(ONLINE_USERS_KEY) == null) {
+                writeRedisOnlineUsers();
+            }
+        } catch (Exception e) {
+            log.warn("检查 Redis 在线用户缓存失败: {}", e.getMessage());
         }
     }
 
