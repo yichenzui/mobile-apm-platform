@@ -16,13 +16,16 @@ import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 演示数据初始化器：每次启动时自动基于当前日期生成完整的模拟数据
+ * 演示数据初始化器：基于当前日期生成完整的模拟数据
  * 覆盖 performance_summary、performance_data、alert_instance、issue 和 Redis 在线用户
  *
- * <p><b>安全说明</b>：该初始化器会先删除 app_key='test-app' 的旧数据再重建，
+ * <p><b>触发时机</b>：① 应用启动时；② 看板查询发现 test-app 最近 7 天没有数据时自动补生成。
+ * 两种情况都会先检查数据是否已存在（{@link #ensureFreshDemoData(String)}），
+ * 已有数据则跳过，不会覆盖手工上报或演示过程中产生的记录。
+ *
+ * <p><b>安全说明</b>：重新生成时会删除 app_key='test-app' 的旧数据，
  * 仅适用于开发 / 演示环境。由 {@code demo.data.enabled} 开关控制：开发环境默认开启，
- * 部署到生产时请在配置中设置 {@code demo.data.enabled=false} 关闭，
- * 否则每次重启都会清空并重建演示数据。
+ * 部署到生产时请在配置中设置 {@code demo.data.enabled=false} 关闭。
  *
  * <p>此处使用 {@code @ConditionalOnProperty} 而非 {@code @Profile("dev")}：
  * 本项目 dev profile 并非在所有启动方式下都被激活（IDEA 直跑 / mvn spring-boot:run 存在差异），
@@ -116,6 +119,15 @@ public class DemoDataInitializer implements CommandLineRunner {
             {"沈阳", "大连"}, {"西安"}, {"重庆"}
     };
 
+    /** 演示数据所属应用标识（与前端默认选中的应用一致） */
+    public static final String DEMO_APP_KEY = "test-app";
+
+    /** 自动补数据的节流间隔：60 秒内最多检查/生成一次 */
+    private static final long BACKFILL_INTERVAL_MS = 60_000L;
+
+    /** 上次检查/生成的时间戳（毫秒） */
+    private volatile long lastBackfillAttempt = 0L;
+
     public DemoDataInitializer(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
@@ -124,9 +136,54 @@ public class DemoDataInitializer implements CommandLineRunner {
     public void run(String... args) {
         try {
             ensureColumnsExist();
-            generateAllDemoData();
+            ensureFreshDemoData("应用启动");
         } catch (Exception e) {
             log.error("演示数据初始化失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 保证 test-app 最近 7 天的演示数据存在（幂等）。
+     *
+     * <p>已有数据时直接跳过，避免每次重启把手工上报或演示过程中产生的数据清空；
+     * 只有最近 7 天完全查不到汇总数据时才重新生成。内部带 60 秒节流，
+     * 可以安全地在每次看板查询时调用。</p>
+     *
+     * @param trigger 触发来源，仅用于日志
+     * @return true 表示本次真正重新生成了数据
+     */
+    public synchronized boolean ensureFreshDemoData(String trigger) {
+        long now = System.currentTimeMillis();
+        if (now - lastBackfillAttempt < BACKFILL_INTERVAL_MS) {
+            return false;
+        }
+        lastBackfillAttempt = now;
+
+        if (hasRecentData()) {
+            log.info("test-app 最近 7 天已有演示数据，跳过生成（{}）", trigger);
+            return false;
+        }
+
+        log.info("test-app 最近 7 天无演示数据，开始生成（{}）", trigger);
+        generateAllDemoData();
+        return true;
+    }
+
+    /**
+     * 最近 7 天是否存在按天汇总的全国总览数据（hour / province / app_version 均为 NULL 的行）
+     */
+    private boolean hasRecentData() {
+        try {
+            LocalDate from = LocalDate.now().minusDays(6);
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM performance_summary WHERE app_key = ? "
+                            + "AND hour IS NULL AND province IS NULL AND app_version IS NULL AND `date` >= ?",
+                    Integer.class, DEMO_APP_KEY, java.sql.Date.valueOf(from));
+            return count != null && count > 0;
+        } catch (Exception e) {
+            // 查询失败（如表结构较旧）时按"无数据"处理，交给 generateAllDemoData 的内部兜底逻辑
+            log.warn("检查演示数据是否过期失败，将尝试重新生成: {}", e.getMessage());
+            return false;
         }
     }
 

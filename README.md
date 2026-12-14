@@ -59,7 +59,7 @@
 | **个人中心** | 修改个人资料与密码（内置 ADMIN 账号不可改密） |
 | **用户系统** | JWT 认证、注册/登录/刷新令牌、角色权限（ADMIN / USER） |
 | **定时数据聚合** | 上报时增量聚合 + 每小时增量 / 每日全量定时重算，汇总结果直接驱动告警检测 |
-| **自动演示数据** | 后端启动时自动生成最近 7 天演示数据与演示告警规则，无需手动维护 |
+| **自动演示数据** | 启动时若最近 7 天无数据则自动生成（已有数据不覆盖）；看板查询发现数据过期时也会自动补生成，长期不重启也不会变空 |
 | **移动端适配** | 仪表盘 / 分析 / 告警 / 问题等页面支持手机浏览器：栅格自动堆叠、KPI 两列、图表全宽、表格可横向滚动 |
 
 ---
@@ -539,7 +539,8 @@ curl -X POST http://localhost:8080/api/v1/performance/report \
 - **角色权限**：
   - **USER 可见**：仪表盘、告警中心、AI 助手、性能分析、个人中心。
   - **ADMIN 额外可见**：问题中心、地区分析、版本对比、数据模拟器、应用管理；且问题处理/解决、告警确认/解决、应用增删改等写操作接口均需 ADMIN。
-- **演示数据自动初始化**：`DemoDataInitializer` 实现 `CommandLineRunner`，每次后端启动自动删除旧 test-app 数据并重新生成最近 7 天演示数据（每日汇总 + 省份分布）。
+- **演示数据自动初始化**：`DemoDataInitializer` 实现 `CommandLineRunner`，调用 `ensureFreshDemoData()` 判断 test-app 最近 7 天是否已有汇总数据——**有则跳过、无则重新生成**（每日汇总 + 省份分布 + 告警 + 问题），因此重启不会再覆盖手工上报的数据。
+- **演示数据过期自愈**：看板汇总接口在查询前会调用同一个方法（`DashboardServiceImpl#ensureDemoDataIfExpired`），若 test-app 最近 7 天没有数据会自动补生成并清掉 Redis 中可能存在的空结果缓存。方法内部有 60 秒节流，可在每次查询时安全调用；演示环境长时间不重启也不会出现"整页暂无数据"。
 - **数据库脚本**：项目**未引入 Flyway**，尽管文件名是 `V1__`/`V1.0.2__` 风格，实际由 Spring 原生 `spring.sql.init` 执行，且**只自动执行前两个**；`V1.0.3__Add_Role_Field_To_User_Table.sql` 与 `fix_db.sql` 需手动执行（或用 `fix_db.bat`）。
 - **管理员密码**：`AdminPasswordInitializer` **仅在首次初始化时**（admin 不存在，或仍是建库脚本写入的初始 hash）设置默认密码 `123456789`；**已改过密码则不再覆盖**。忘记密码时执行 `reset_pwd.bat`。
 - **容错设计**：告警/问题查询在表未初始化时返回空数组而非 500 错误。
@@ -556,7 +557,7 @@ curl -X POST http://localhost:8080/api/v1/performance/report \
 - **AI 功能**：`application.yml` **不内置**任何 Key，需通过环境变量 `DEEPSEEK_API_KEY` 提供；未配置时 AI 功能降级返回提示，其余功能不受影响。
 - **单元测试**：
   - 前端：`frontend/src/__tests__/` 下 `dashboard.test.js`（Pinia store）与 `severity.test.js`（工具函数），共 14 个用例，执行 `npm test`（或 `npx vitest run`）；测试环境为 `node`（未安装 jsdom，现有用例不依赖 DOM）。
-  - 后端：`backend/src/test/java` 下 `JwtUtilTest`（令牌签发/解析/篡改校验）、`AlertRuleEngineImplTest`（阈值判定与告警实例创建）、`DemoUserInitializerTest`（演示账号幂等创建），共 15 个用例，执行 `cd backend && mvn test`。
+  - 后端：`backend/src/test/java` 下 `JwtUtilTest`（令牌签发/解析/篡改校验）、`AlertRuleEngineImplTest`（阈值判定与告警实例创建）、`DemoUserInitializerTest`（演示账号幂等创建）、`DemoDataInitializerTest`（演示数据"是否重建"判定与 60 秒节流），共 19 个用例，执行 `cd backend && mvn test`。
 - **Element Plus 样式导入**：必须使用 `import 'element-plus/theme-chalk/index.css'`；旧写法 `element-plus/dist/index.css` 在 2.4+ 已不存在，会导致 `vite build` 失败、页面白屏。`package.json` 中版本已锁定为 `2.13.0`，升级前请先确认样式文件路径仍然有效。
 - **代码检查**：已补充 `.eslintrc.cjs`，执行 `npm run lint`（当前 0 error 0 warning）。
 

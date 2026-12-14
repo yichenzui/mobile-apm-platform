@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
+import com.monitor.config.DemoDataInitializer;
 import com.monitor.dao.ApplicationMapper;
 import com.monitor.dao.PerformanceDataMapperExt;
 import com.monitor.dao.PerformanceSummaryMapper;
@@ -37,6 +38,10 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Autowired(required = false)
     private RedisTemplate<String, Object> redisTemplate;
+
+    /** 演示数据初始化器（demo.data.enabled=false 时不存在，因此可选注入） */
+    @Autowired(required = false)
+    private DemoDataInitializer demoDataInitializer;
 
     public DashboardServiceImpl(PerformanceSummaryMapper performanceSummaryMapper,
                                 ApplicationMapper applicationMapper,
@@ -72,14 +77,23 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public DashboardSummaryVO getDashboardSummary(DashboardQueryDTO queryDTO) {
+        // 演示应用(test-app)最近 7 天没有数据时自动补生成，避免环境长期未重启导致看板空白
+        boolean backfilled = ensureDemoDataIfExpired(queryDTO);
+
+        String cacheKey = redisTemplate != null ? buildCacheKey(queryDTO) : null;
+
         // 如果有Redis，尝试从缓存获取
-        if (redisTemplate != null) {
-            String cacheKey = buildCacheKey(queryDTO);
+        if (cacheKey != null) {
             try {
-                DashboardSummaryVO cachedData = (DashboardSummaryVO) redisTemplate.opsForValue().get(cacheKey);
-                if (cachedData != null) {
-                    log.debug("从缓存获取看板数据，应用：{}", queryDTO.getAppKey());
-                    return cachedData;
+                if (backfilled) {
+                    // 数据刚重建，清掉可能存在的空结果缓存，避免继续返回旧数据
+                    redisTemplate.delete(cacheKey);
+                } else {
+                    DashboardSummaryVO cachedData = (DashboardSummaryVO) redisTemplate.opsForValue().get(cacheKey);
+                    if (cachedData != null) {
+                        log.debug("从缓存获取看板数据，应用：{}", queryDTO.getAppKey());
+                        return cachedData;
+                    }
                 }
             } catch (Exception e) {
                 log.warn("Redis缓存读取失败，继续查数据库: {}", e.getMessage());
@@ -90,9 +104,8 @@ public class DashboardServiceImpl implements DashboardService {
         DashboardSummaryVO summary = buildDashboardSummary(queryDTO);
 
         // 如果有Redis，存入缓存
-        if (redisTemplate != null) {
+        if (cacheKey != null) {
             try {
-                String cacheKey = buildCacheKey(queryDTO);
                 redisTemplate.opsForValue().set(cacheKey, summary, CACHE_EXPIRE_MINUTES, TimeUnit.MINUTES);
             } catch (Exception e) {
                 log.warn("Redis缓存写入失败，忽略: {}", e.getMessage());
@@ -100,6 +113,24 @@ public class DashboardServiceImpl implements DashboardService {
         }
 
         return summary;
+    }
+
+    /**
+     * 演示应用数据过期时自动补生成（其它应用直接返回 false）。
+     * 内部有 60 秒节流与"已存在则跳过"判断，可在每次查询时安全调用。
+     *
+     * @return true 表示本次真正重新生成了演示数据
+     */
+    private boolean ensureDemoDataIfExpired(DashboardQueryDTO queryDTO) {
+        if (demoDataInitializer == null || !DemoDataInitializer.DEMO_APP_KEY.equals(queryDTO.getAppKey())) {
+            return false;
+        }
+        try {
+            return demoDataInitializer.ensureFreshDemoData("看板查询自动补数据");
+        } catch (Exception e) {
+            log.warn("自动补演示数据失败，按数据库现有数据展示: {}", e.getMessage());
+            return false;
+        }
     }
 
     /**
