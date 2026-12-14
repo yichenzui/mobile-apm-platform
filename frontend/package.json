@@ -16,7 +16,7 @@
     "axios": "^1.4.0",
     "dayjs": "^1.11.9",
     "echarts": "^5.4.3",
-    "element-plus": "^2.3.9",
+    "element-plus": "2.13.0",
     "pinia": "^2.1.6",
     "sockjs-client": "^1.6.1",
     "vue": "^3.3.4",

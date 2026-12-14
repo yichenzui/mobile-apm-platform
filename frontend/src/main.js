@@ -1,7 +1,9 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
-import 'element-plus/dist/index.css'
+// element-plus 2.4+ 起 dist 目录不再包含 index.css，样式统一从 theme-chalk 引入
+// （旧写法 'element-plus/dist/index.css' 在新版本会导致 vite 构建失败、页面白屏）
+import 'element-plus/theme-chalk/index.css'
 import './styles/responsive.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
