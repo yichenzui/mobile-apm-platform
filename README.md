@@ -429,6 +429,7 @@ npm run dev
 ```bash
 # === 后端 ===
 cd backend && mvn compile -q                # 编译
+cd backend && mvn test                      # 运行单元测试 (JUnit 5 + Mockito)
 cd backend && mvn spring-boot:run           # 启动 (默认 application-dev.yml)
 restart_backend.bat                         # Windows 快捷重启后端
 
@@ -553,7 +554,10 @@ curl -X POST http://localhost:8080/api/v1/performance/report \
   - Broker 前缀 `/topic`、`/queue`；客户端发送前缀 `/app`。
 - **RabbitMQ**：依赖与配置已全部移除。
 - **AI 功能**：`application.yml` **不内置**任何 Key，需通过环境变量 `DEEPSEEK_API_KEY` 提供；未配置时 AI 功能降级返回提示，其余功能不受影响。
-- **单元测试**：前端 `frontend/src/__tests__/dashboard.test.js` 使用 Vitest + Pinia，执行 `npm test`（或 `npx vitest run`）；测试环境为 `node`（项目未安装 jsdom，现有用例不依赖 DOM）。
+- **单元测试**：
+  - 前端：`frontend/src/__tests__/` 下 `dashboard.test.js`（Pinia store）与 `severity.test.js`（工具函数），共 14 个用例，执行 `npm test`（或 `npx vitest run`）；测试环境为 `node`（未安装 jsdom，现有用例不依赖 DOM）。
+  - 后端：`backend/src/test/java` 下 `JwtUtilTest`（令牌签发/解析/篡改校验）、`AlertRuleEngineImplTest`（阈值判定与告警实例创建）、`DemoUserInitializerTest`（演示账号幂等创建），共 15 个用例，执行 `cd backend && mvn test`。
+- **Element Plus 样式导入**：必须使用 `import 'element-plus/theme-chalk/index.css'`；旧写法 `element-plus/dist/index.css` 在 2.4+ 已不存在，会导致 `vite build` 失败、页面白屏。`package.json` 中版本已锁定为 `2.13.0`，升级前请先确认样式文件路径仍然有效。
 - **代码检查**：已补充 `.eslintrc.cjs`，执行 `npm run lint`（当前 0 error 0 warning）。
 
 ---
